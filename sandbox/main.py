@@ -26,7 +26,7 @@ SRC_DIR = PROJECT_ROOT / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from axis_align import start_interactive_calibration, open_settings_window
+from axis_align import calibrate, open_settings_window
 
 CONFIG_FILE = SANDBOX_DIR / "config.json"
 
@@ -210,7 +210,7 @@ class MockHostWindow(QMainWindow):
 
             print(f"[Хост] Запуск интерактивного выравнивания ({mode.upper()}) для файла: {os.path.basename(file_path)}")
             if mode == "acc":
-                start_interactive_calibration(
+                calibrate(
                     x, y, z, f,
                     project_root=str(SANDBOX_DIR),
                     parent_window=self,

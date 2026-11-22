@@ -7,12 +7,12 @@ from PyQt6.QtWidgets import QApplication, QWidget
 from axis_align.controllers.calibration_controller import CalibrationController
 
 __all__ = [
-    "start_interactive_calibration",
+    "calibrate",
     "open_settings_window",
 ]
 
 
-def start_interactive_calibration(
+def calibrate(
     x: np.ndarray,
     y: np.ndarray,
     z: np.ndarray,
