@@ -6,7 +6,6 @@ from .plot_view import AlignmentPlotView
 
 __all__ = [
     "ManagersErrors",
-    "CalibrationBlockedDialog",
     "SaveSuccessDialog",
     "SettingsDialog",
     "ManualMatrixInputDialog",

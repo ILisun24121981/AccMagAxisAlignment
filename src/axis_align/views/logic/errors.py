@@ -1,3 +1,4 @@
+# src/axis_align/views/logic/errors.py — Часть 1 из 1
 import os
 import sys
 import subprocess
@@ -23,9 +24,16 @@ class ManagersErrors(QDialog, Ui_ErrorsDialog):
 
 
 class CalibrationBlockedDialog(QDialog, Ui_CalibrationBlockedDialog):
-    """Окно предупреждения при отсутствии завершенной базовой калибровки акселерометра."""
+    """Окно предупреждения при отсутствии завершенной базовой калибровки (acc или mag)."""
 
-    def __init__(self, device_number: str, result_path: Path, lang: str = "Russian", parent=None):
+    def __init__(
+        self,
+        device_number: str,
+        result_path: Path,
+        lang: str = "Russian",
+        sensor_type: str = "acc",
+        parent=None,
+    ):
         super().__init__(parent)
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setupUi(self)
@@ -36,22 +44,32 @@ class CalibrationBlockedDialog(QDialog, Ui_CalibrationBlockedDialog):
         self._device_number = device_number
         self.is_closed_by_x = True
 
+        is_mag = sensor_type == "mag"
+        sensor_ru = "магнетометра" if is_mag else "акселерометра"
+        module_ru = "MagCalibration" if is_mag else "AccCalibration"
+        sensor_en = "magnetometer" if is_mag else "accelerometer"
+        module_en = "MagCalibration" if is_mag else "AccCalibration"
+
         self.loc = {
             "Russian": {
                 "title": "Предупреждение системы калибровки",
                 "device_lbl": "Номер прибора:",
-                "msg": "<br><b>Калибровка выравнивания осей (axesAlignment) заблокирована!</b><br><br>"
-                       "В выбранном файле сессии отсутствует выполненная базовая калибровка акселерометра.<br>"
-                       "Убедитесь, что модуль 'AccCalibration' завершил работу со статусом 'Completed'.",
+                "msg": (
+                    f"<br><b>Калибровка выравнивания осей (axesAlignment) заблокирована!</b><br><br>"
+                    f"В выбранном файле сессии отсутствует выполненная базовая калибровка {sensor_ru}.<br>"
+                    f"Убедитесь, что модуль '{module_ru}' завершил работу со статусом 'Completed'."
+                ),
                 "btn_change": "Сменить файл калибровки",
                 "btn_close": "Закрыть",
             },
             "English": {
                 "title": "Calibration System Warning",
                 "device_lbl": "Device Number:",
-                "msg": "<br><b>Axis alignment calibration (axesAlignment) is blocked!</b><br><br>"
-                       "The selected session file lacks a completed baseline accelerometer calibration.<br>"
-                       "Ensure that the 'AccCalibration' module has finished with 'Completed' status.",
+                "msg": (
+                    f"<br><b>Axis alignment calibration (axesAlignment) is blocked!</b><br><br>"
+                    f"The selected session file lacks a completed baseline {sensor_en} calibration.<br>"
+                    f"Ensure that the '{module_en}' module has finished with 'Completed' status."
+                ),
                 "btn_change": "Change Calibration File",
                 "btn_close": "Close",
             },

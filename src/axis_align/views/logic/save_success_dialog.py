@@ -1,3 +1,4 @@
+# src/axis_align/views/logic/save_success_dialog.py — Часть 1 из 1
 import os
 import sys
 import subprocess
@@ -8,26 +9,36 @@ from axis_align.views.generated.ui_save_success_dialog import Ui_SaveSuccessDial
 
 
 class SaveSuccessDialog(QDialog, Ui_SaveSuccessDialog):
-    """Кастомное окно успешного завершения выравнивания осей акселерометра."""
+    """Кастомное окно успешного завершения выравнивания осей (acc или mag)."""
 
-    def __init__(self, filename: str, folder_path: str, lang: str = "Russian", parent=None):
+    def __init__(
+        self,
+        filename: str,
+        folder_path: str,
+        lang: str = "Russian",
+        sensor_type: str = "acc",
+        parent=None,
+    ):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setupUi(self)
 
         self.folder_path = os.path.abspath(folder_path)
+        is_mag = sensor_type == "mag"
 
         if lang == "Russian":
+            sensor_ru = "магнетометра" if is_mag else "акселерометра"
             self.setWindowTitle("Внимание")
             self.lbl_message.setText(
-                f"Результаты выравнивания осей акселерометра успешно сохранены в общую сессию прибора:\n\n{filename}"
+                f"Результаты выравнивания осей {sensor_ru} успешно сохранены в общую сессию прибора:\n\n{filename}"
             )
             self.btn_open.setText("Открыть папку с результатом")
             self.btn_ok.setText("ОК")
         else:
+            sensor_en = "Magnetometer" if is_mag else "Accelerometer"
             self.setWindowTitle("Attention")
             self.lbl_message.setText(
-                f"Accelerometer axis alignment results successfully saved to device session:\n\n{filename}"
+                f"{sensor_en} axis alignment results successfully saved to device session:\n\n{filename}"
             )
             self.btn_open.setText("Open Containing Folder")
             self.btn_ok.setText("OK")

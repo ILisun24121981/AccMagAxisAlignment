@@ -1,3 +1,4 @@
+# src/axis_align/controllers/session_workflow_controller.py — Часть 1 из 1
 from pathlib import Path
 from typing import Optional, Dict, Any
 from PyQt6.QtWidgets import QDialog, QFileDialog, QMessageBox, QWidget
@@ -12,17 +13,24 @@ from axis_align.views.logic.save_success_dialog import SaveSuccessDialog
 
 
 class SessionWorkflowController:
-    """Контроллер диалоговых сценариев сессии, настроек и финального уведомления."""
+    """Контроллер диалоговых сценариев сессии, настроек и финального уведомления (acc / mag)."""
 
     def __init__(
         self,
         settings_manager: SettingsManager,
         file_manager: CalibrationFileManager,
         session_manager: CalibrationSessionManager,
+        sensor_type: str = "acc",
     ):
         self.settings_manager = settings_manager
         self.file_manager = file_manager
         self.session_manager = session_manager
+        self.sensor_type = sensor_type if sensor_type in ("acc", "mag") else "acc"
+
+    def set_sensor_type(self, sensor_type: str) -> None:
+        self.sensor_type = sensor_type if sensor_type in ("acc", "mag") else "acc"
+        if self.session_manager:
+            self.session_manager.set_sensor_type(self.sensor_type)
 
     def show_settings_dialog(self, parent: Optional[QWidget] = None) -> None:
         """Отображает глобальное окно конфигурации параметров среды."""
@@ -43,9 +51,12 @@ class SessionWorkflowController:
                 new_settings["Calibration result folder"],
             )
 
-    def select_and_verify_session(self, parent: Optional[QWidget] = None) -> tuple[Optional[Path], Optional[Dict[str, Any]]]:
-        """Интерактивный выбор и валидация файла сессии с базовой калибровкой акселерометра."""
+    def select_and_verify_session(
+        self, parent: Optional[QWidget] = None
+    ) -> tuple[Optional[Path], Optional[Dict[str, Any]]]:
+        """Интерактивный выбор и валидация файла сессии с базовой калибровкой acc или mag."""
         is_ru = self.settings_manager.current_lang == "Russian"
+        is_mag = self.sensor_type == "mag"
         caption = "Выберите JSON файл калибровочной сессии" if is_ru else "Select Calibration Session JSON File"
 
         file_path_str, _ = QFileDialog.getOpenFileName(
@@ -73,6 +84,7 @@ class SessionWorkflowController:
                     device_number=dev_num,
                     result_path=current_path,
                     lang=self.settings_manager.current_lang,
+                    sensor_type=self.sensor_type,
                     parent=parent,
                 )
                 dialog.exec()
@@ -86,15 +98,21 @@ class SessionWorkflowController:
                 return None, None
 
             if status == "overwrite_needed":
+                sensor_ru = "магнетометра" if is_mag else "акселерометра"
+                sensor_en = "Magnetometer" if is_mag else "Accelerometer"
                 w_title = "Предупреждение о перезаписи сессии" if is_ru else "Session Overwrite Warning"
                 w_text = (
-                    "Выравнивание осей акселерометра уже выполнено в рамках текущей сессии калибровок.\n\n"
-                    "Если продолжить, старые результаты будут безвозвратно заменены на результаты текущего выравнивания.\n\n"
-                    "Вы хотите продолжить работу с этим файлом?"
-                ) if is_ru else (
-                    "Accelerometer axis alignment has already been completed within this calibration session.\n\n"
-                    "If you proceed, old results will be permanently replaced by the current alignment results.\n\n"
-                    "Do you want to continue working with this file?"
+                    (
+                        f"Выравнивание осей {sensor_ru} уже выполнено в рамках текущей сессии калибровок.\n\n"
+                        f"Если продолжить, старые результаты будут безвозвратно заменены на результаты текущего выравнивания.\n\n"
+                        f"Вы хотите продолжить работу с этим файлом?"
+                    )
+                    if is_ru
+                    else (
+                        f"{sensor_en} axis alignment has already been completed within this calibration session.\n\n"
+                        f"If you proceed, old results will be permanently replaced by the current alignment results.\n\n"
+                        f"Do you want to continue working with this file?"
+                    )
                 )
 
                 reply = QMessageBox.warning(
@@ -108,7 +126,11 @@ class SessionWorkflowController:
                 if reply == QMessageBox.StandardButton.No:
                     next_file, _ = QFileDialog.getOpenFileName(
                         parent,
-                        "Выберите другой файл калибровочной сессии" if is_ru else "Select Another Calibration Session File",
+                        (
+                            "Выберите другой файл калибровочной сессии"
+                            if is_ru
+                            else "Select Another Calibration Session File"
+                        ),
                         str(current_path.parent),
                         "JSON Files (*.json)",
                         options=QFileDialog.Option.DontUseNativeDialog,
@@ -127,6 +149,7 @@ class SessionWorkflowController:
             filename=filename,
             folder_path=str(self.settings_manager.save_result_dir),
             lang=self.settings_manager.current_lang,
+            sensor_type=self.sensor_type,
             parent=parent,
         )
         success_dlg.exec()

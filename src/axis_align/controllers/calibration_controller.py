@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 from typing import Dict, Any, Optional
+import numpy as np
 
 from PyQt6.QtWidgets import QApplication, QDialog, QMessageBox, QWidget
 
@@ -16,7 +17,7 @@ from axis_align.views.logic.manual_matrix_dialog import ManualMatrixInputDialog
 
 
 class CalibrationController:
-    """Центральный контроллер-дирижер модуля выравнивания осей акселерометра."""
+    """Центральный контроллер-дирижер модуля выравнивания осей (acc: 4 этапа, mag: 3 этапа)."""
 
     def __init__(self, project_root: Optional[str] = None, parent_window: Optional[QWidget] = None):
         self.base_dir = Path(project_root) if project_root else Path(os.getcwd())
@@ -32,6 +33,9 @@ class CalibrationController:
 
         self.view: Optional[AlignmentPlotView] = None
         self._last_alignment_results: Optional[Dict[str, Any]] = None
+        self._sensor_type: str = "acc"
+        self._ui_step: str = "filter"
+        self._unapply_done: bool = False
 
     def handle_startup_session(self, force_settings: bool = False) -> bool:
         """Инициализирует окружение."""
@@ -46,64 +50,70 @@ class CalibrationController:
         active_win = self._parent_window or QApplication.activeWindow()
         self.workflow_controller.show_settings_dialog(parent=active_win)
 
-    def run_full_cycle(self, data_dict: Dict[str, Any]) -> None:
+    def run_full_cycle(
+        self,
+        x: np.ndarray,
+        y: np.ndarray,
+        z: np.ndarray,
+        f: Optional[np.ndarray] = None,
+    ) -> bool:
         """Инициализирует буферы данных и запускает основной графический цикл модуля."""
-        self.aligner.set_data(
-            acc_x=data_dict["acc_x"],
-            acc_y=data_dict["acc_y"],
-            acc_z=data_dict["acc_z"],
-            gyro_axis=data_dict["gyro_axis"],
-        )
+        self._sensor_type = "acc" if f is not None else "mag"
+        self.session_manager.set_sensor_type(self._sensor_type)
+        self.workflow_controller.set_sensor_type(self._sensor_type)
+
+        self.aligner.set_data(x=x, y=y, z=z, filter_axis=f)
+        self._last_alignment_results = None
+        self._unapply_done = False
 
         active_win = self._parent_window or QApplication.activeWindow()
-        self.view = AlignmentPlotView(parent=active_win)
-        self.view.setup_ui(lang=self.settings_manager.current_lang)
+        self.view = AlignmentPlotView(sensor_type=self._sensor_type, parent=active_win)
+        self.view.setup_ui(lang=self.settings_manager.current_lang, sensor_type=self._sensor_type)
 
         self.view.on_gyro_fix_callback = self.handle_gyro_fix
         self.view.on_finish_step1_callback = self.handle_finish_stage1
         self.view.on_unapply_callback = self.handle_unapply_coefficients
         self.view.on_load_matrix_callback = self.handle_load_calibration_matrix
-        self.view.on_finish_step2_callback = self.handle_finish_stage2
+        self.view.on_execute_callback = self.handle_execute_alignment
         self.view.on_save_callback = self.handle_save_results
+        self.view.on_back_callback = self.handle_back
 
-        self.view.display_gyro_plot(self.aligner.gyro_axis_data)
-        self.view.exec()
+        self.view.show()
+        QApplication.processEvents()
 
-    def handle_gyro_fix(self) -> None:
-        """Слот-коллбек: Расчет границ шума гироскопа на выделенном интервале."""
-        if not self.view:
+        if self._sensor_type == "acc":
+            self._enter_filter_stage()
+        else:
+            self._enter_prepare_stage()
+
+        res = self.view.exec()
+        return bool(res)
+
+    def _enter_filter_stage(self) -> None:
+        if not self.view or self.aligner.filter_axis_data is None:
             return
-        start_idx, end_idx = self.view.selected_range
-        try:
-            g_min, g_max = self.aligner.estimate_gyro_noise(start_idx, end_idx)
-            msg = (
-                f"Шум зафиксирован. Границы покоя: [{g_min:.4f} : {g_max:.4f}]"
-                if self.settings_manager.current_lang == "Russian"
-                else f"Gyro noise fixed. Static limits: [{g_min:.4f} : {g_max:.4f}]"
-            )
-            self.view.append_log(msg)
-            self.view.show_finish1_btn(True)
-        except Exception as e:
-            self.view.append_error(f"Error: {e}")
+        self._ui_step = "filter"
+        self._unapply_done = False
+        self.aligner.restore_raw_buffers()
+        self.view.set_filter_stage_ui()
+        self.view.display_gyro_plot(self.aligner.filter_axis_data)
 
-    def handle_finish_stage1(self) -> None:
-        """Слот-коллбек: Фильтрация динамических точек движения и переход на Этап 2."""
-        if not self.view:
+    def _enter_prepare_stage(self) -> None:
+        if not self.view or self.aligner.sensor_data is None:
             return
-        try:
-            remaining_points = self.aligner.filter_buffer_by_gyro()
-            msg = (
-                f"Успешно отфильтровано. Статических точек в буфере: {remaining_points}"
-                if self.settings_manager.current_lang == "Russian"
-                else f"Filtration complete. Static points remaining: {remaining_points}"
-            )
-            self.view.append_log(msg)
+        self._ui_step = "prepare"
+        self.view._clear_session_header()
+        self.view.set_prepare_stage_ui(show_unapply=not self._unapply_done)
+        self.view.display_calibration_plots(step1_data=self.aligner.sensor_data)
 
-            self.view.set_stage2_ui()
-            self.view.display_calibration_plots(step1_data=self.aligner.acc_data)
-        except Exception as e:
-            self.view.append_error(f"Error: {e}")
-# src/axis_align/controllers/calibration_controller.py — Часть 2 из 2
+    def _enter_align_stage(self) -> None:
+        if not self.view or self.aligner.sensor_data is None:
+            return
+        self._ui_step = "align"
+        self._last_alignment_results = None
+        self.view.set_align_stage_ui()
+        self.view.display_calibration_plots(step1_data=self.aligner.sensor_data)
+
     def handle_unapply_coefficients(self) -> None:
         """Слот-коллбек: Безопасное исключение старых калибровок из буфера."""
         if not self.view:
@@ -131,21 +141,57 @@ class CalibrationController:
         if dialog.exec() == QDialog.DialogCode.Accepted:
             try:
                 self.aligner.remove_erroneous_coefficients(dialog.offset_data, dialog.matrix_data)
+                self._unapply_done = True
                 self.view.append_log(
                     "Старые коэффициенты исключены из буфера."
                     if is_ru
                     else "Old coefficients removed from buffer."
                 )
-                self.view.display_calibration_plots(step1_data=self.aligner.acc_data)
+                self.view.display_calibration_plots(step1_data=self.aligner.sensor_data)
                 self.view.remove_unapply_btn()
             except Exception as e:
                 self.view.append_error(str(e))
+
+# src/axis_align/controllers/calibration_controller.py — Часть 2 из 2
+    def handle_gyro_fix(self) -> None:
+        """Слот-коллбек: Расчет границ шума гироскопа на выделенном интервале."""
+        if not self.view:
+            return
+        start_idx, end_idx = self.view.selected_range
+        try:
+            g_min, g_max = self.aligner.estimate_gyro_noise(start_idx, end_idx)
+            msg = (
+                f"Шум зафиксирован. Границы покоя: [{g_min:.4f} : {g_max:.4f}]"
+                if self.settings_manager.current_lang == "Russian"
+                else f"Gyro noise fixed. Static limits: [{g_min:.4f} : {g_max:.4f}]"
+            )
+            self.view.append_log(msg)
+            self.view.show_finish1_btn(True)
+        except Exception as e:
+            self.view.append_error(f"Error: {e}")
+
+    def handle_finish_stage1(self) -> None:
+        """Слот-коллбек: Фильтрация динамических точек движения и переход к подготовке данных."""
+        if not self.view:
+            return
+        try:
+            remaining_points = self.aligner.filter_buffer_by_gyro()
+            msg = (
+                f"Успешно отфильтровано. Статических точек в буфере: {remaining_points}"
+                if self.settings_manager.current_lang == "Russian"
+                else f"Filtration complete. Static points remaining: {remaining_points}"
+            )
+            self.view.append_log(msg)
+            self._enter_prepare_stage()
+        except Exception as e:
+            self.view.append_error(f"Error: {e}")
 
     def handle_load_calibration_matrix(self) -> None:
         """Слот-коллбек: Интерактивный выбор и валидация файла калибровочной сессии прибора."""
         if not self.view:
             return
         is_ru = self.settings_manager.current_lang == "Russian"
+        section_key = self._sensor_type
 
         try:
             target_path, session_data = self.workflow_controller.select_and_verify_session(parent=self.view)
@@ -161,18 +207,19 @@ class CalibrationController:
                     if is_ru
                     else "File selection canceled: file does not match workflow."
                 )
-                self.view.show_finish2_btn(False)
-                self.view._clear_session_header()
                 return
 
-            result_block = session_data.get("acc", {}).get("calibration", {}).get("Result", {})
+            result_block = session_data.get(section_key, {}).get("calibration", {}).get("Result", {})
             matrix = result_block.get("matrix")
             offsets = result_block.get("offsets")
 
             if matrix is None or offsets is None:
-                raise ValueError("В секции 'acc->calibration->Result' отсутствуют поля 'matrix' или 'offsets'.")
+                raise ValueError(
+                    f"В секции '{section_key}->calibration->Result' отсутствуют поля 'matrix' или 'offsets'."
+                )
 
             self.aligner.sync_snq_coefficients(matrix, offsets)
+            self.aligner.transform_buffer_with_snq()
             self.view.append_log(
                 "Файл сессии успешно привязан. Коэффициенты базовой калибровки загружены."
                 if is_ru
@@ -181,21 +228,20 @@ class CalibrationController:
 
             dev_num = session_data.get("fileInfo", {}).get("device_number", "unknown")
             self.view.display_session_header(device_number=dev_num, file_path=target_path)
-            self.view.show_finish2_btn(True)
+            self._enter_align_stage()
 
         except Exception as e:
             self.view.append_error(f"Ошибка разбора структуры файла: {e}")
-            self.view.show_finish2_btn(False)
-            self.view._clear_session_header()
 
-    def handle_finish_stage2(self) -> None:
-        """Слот-коллбек: Применение SNQ, проведение SVD-ортогонализации и вывод графиков 'После'."""
+    def handle_execute_alignment(self) -> None:
+        """Слот-коллбек: Выполнение выравнивания осей и вывод графиков 'После'."""
         if not self.view:
             return
         try:
-            self.aligner.transform_buffer_with_snq()
             self._last_alignment_results = self.aligner.run_alignment()
+            self._ui_step = "save"
 
+            self.view.set_save_stage_ui()
             self.view.display_calibration_plots(
                 step1_data=self._last_alignment_results["step1_data"],
                 corrected_data=self._last_alignment_results["corrected_data"],
@@ -204,14 +250,21 @@ class CalibrationController:
 
             m = self._last_alignment_results["metrics"]
             log_metrics = (
-                f"Выравнивание SVD завершено.\n"
+                f"Выравнивание осей завершено.\n"
                 f"  • Масштаб X (до/после): [{m['x_min_before']:.2f} : {m['x_max_before']:.2f}] -> [{m['x_min_after']:.2f} : {m['x_max_after']:.2f}]\n"
                 f"  • Разброс YZ (до/после): [{m['macro_min_before']:.2f} : {m['macro_max_before']:.2f}] -> [{m['macro_min_after']:.2f} : {m['macro_max_after']:.2f}]"
             )
             self.view.append_log(log_metrics)
-            self.view.set_final_ui()
         except Exception as e:
             self.view.append_error(f"Math Error: {e}")
+
+    def handle_back(self) -> None:
+        """Слот-коллбек: Возврат на предыдущий этап согласно схеме навигации."""
+        if self._ui_step in ("prepare", "align"):
+            if self._sensor_type == "acc":
+                self._enter_filter_stage()
+        elif self._ui_step == "save":
+            self._enter_align_stage()
 
     def handle_save_results(self) -> None:
         """Слот-коллбек: Автоматическое сохранение финальной матрицы сессии."""

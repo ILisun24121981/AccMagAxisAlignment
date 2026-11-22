@@ -1,3 +1,4 @@
+# src/axis_align/models/managers/calibration_session_manager.py — Часть 1 из 1
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, Any, Optional
@@ -7,11 +8,20 @@ from axis_align.models.managers.calibration_file_manager import CalibrationFileM
 
 
 class CalibrationSessionManager:
-    """Управляет жизненным циклом сессии выравнивания осей и проверкой зависимостей."""
+    """Управляет жизненным циклом сессии выравнивания осей и проверкой зависимостей (acc / mag)."""
 
-    def __init__(self, settings: SettingsManager, file_manager: CalibrationFileManager):
+    def __init__(
+        self,
+        settings: SettingsManager,
+        file_manager: CalibrationFileManager,
+        sensor_type: str = "acc",
+    ):
         self.settings = settings
         self.io = file_manager
+        self.sensor_type = sensor_type if sensor_type in ("acc", "mag") else "acc"
+
+    def set_sensor_type(self, sensor_type: str) -> None:
+        self.sensor_type = sensor_type if sensor_type in ("acc", "mag") else "acc"
 
     @staticmethod
     def _now_ts() -> str:
@@ -32,22 +42,26 @@ class CalibrationSessionManager:
         return count
 
     def validate_session_file(self, path: Path, parent=None) -> tuple[str, Optional[Dict[str, Any]]]:
-        """Проверяет файл сессии на наличие базовой калибровки acc и статус axesAlignment."""
+        """Проверяет файл сессии на наличие базовой калибровки (acc или mag) и статус axesAlignment."""
         current_path = Path(path).resolve()
         file_data = self.io.read_json(current_path, parent)
         if not file_data:
             return "invalid", None
 
-        acc_section = file_data.get("acc", {})
-        calibration_section = acc_section.get("calibration", {}) if isinstance(acc_section, dict) else {}
+        sensor_section = file_data.get(self.sensor_type, {})
+        calibration_section = (
+            sensor_section.get("calibration", {}) if isinstance(sensor_section, dict) else {}
+        )
         calib_state = (
-            calibration_section.get("state", "Uncompleted") if isinstance(calibration_section, dict) else "Uncompleted"
+            calibration_section.get("state", "Uncompleted")
+            if isinstance(calibration_section, dict)
+            else "Uncompleted"
         )
 
         if calib_state != "Completed":
             return "blocked", file_data
 
-        align_section = acc_section.get("axesAlignment", {}) if isinstance(acc_section, dict) else {}
+        align_section = sensor_section.get("axesAlignment", {}) if isinstance(sensor_section, dict) else {}
         align_state = (
             align_section.get("state", "Uncompleted") if isinstance(align_section, dict) else "Uncompleted"
         )
@@ -78,14 +92,14 @@ class CalibrationSessionManager:
     def save_final_alignment(
         self, matrix: list, offsets: list, rotation_matrix: list, parent=None
     ) -> Optional[Path]:
-        """Записывает секцию acc.axesAlignment и проверяет завершение всех калибровок прибора."""
+        """Записывает секцию <sensor_type>.axesAlignment и проверяет завершение всех калибровок прибора."""
         current_path = self.settings.calibration_file_path
         file_data = self.io.read_json(current_path, parent)
         if not file_data:
             return None
 
-        file_data.setdefault("acc", {})
-        file_data["acc"]["axesAlignment"] = {
+        file_data.setdefault(self.sensor_type, {})
+        file_data[self.sensor_type]["axesAlignment"] = {
             "state": "Completed",
             "timestamp": datetime.now().isoformat(),
             "offsets": offsets,

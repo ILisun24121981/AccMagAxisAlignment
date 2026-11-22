@@ -4,6 +4,7 @@ import os
 import json
 import gc
 from pathlib import Path
+from typing import Dict, Optional, Tuple
 import numpy as np
 import pandas as pd
 from PyQt6.QtWidgets import (
@@ -19,7 +20,6 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtCore import Qt
 
-# Подключаем папку src/ в sys.path для запуска песочницы напрямую без пересборки пакета
 SANDBOX_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = SANDBOX_DIR.parent
 SRC_DIR = PROJECT_ROOT / "src"
@@ -28,8 +28,12 @@ if str(SRC_DIR) not in sys.path:
 
 from axis_align import start_interactive_calibration, open_settings_window
 
-TARGET_GYRO_AXIS = "CU_RPM"
 CONFIG_FILE = SANDBOX_DIR / "config.json"
+
+
+def _normalize_letters(name: str) -> str:
+    """Оставляет только буквы в нижнем регистре (игнорирует регистр, '_', пробелы и цифры)."""
+    return "".join(ch for ch in str(name).lower() if ch.isalpha())
 
 
 class MockHostWindow(QMainWindow):
@@ -41,7 +45,7 @@ class MockHostWindow(QMainWindow):
 
     def init_ui(self) -> None:
         self.setWindowTitle("Имитатор Хост-Приложения (Песочница axis_align)")
-        self.resize(550, 290)
+        self.resize(560, 300)
 
         central_widget = QWidget()
         self.setCentralWidget(central_widget)
@@ -51,7 +55,7 @@ class MockHostWindow(QMainWindow):
 
         self.info_label = QLabel(
             "<b>Модуль выравнивания осей подключен (axis_align).</b><br>"
-            "Выделите путь в поле ниже или скопируйте его стандартным сочетанием Ctrl+C."
+            "Поддерживаются файлы с колонками SNQ_x/y/z + CU_rpm (акселерометр) или FLC_x/y/z (магнетометр)."
         )
         self.info_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.info_label.setStyleSheet("font-size: 13px; color: #2c3e50; line-height: 1.4;")
@@ -102,7 +106,7 @@ class MockHostWindow(QMainWindow):
         )
         self.btn_open.clicked.connect(self.handle_file_selection)
         layout.addWidget(self.btn_open)
-
+# sandbox/main.py — Часть 2 из 2
     def load_initial_dir(self) -> str:
         if CONFIG_FILE.is_file():
             try:
@@ -124,18 +128,65 @@ class MockHostWindow(QMainWindow):
             print(f"[Хост] Путь '{data_dir}' сохранен в {CONFIG_FILE}")
         except Exception as e:
             print(f"[Хост] Не удалось записать config.json: {e}")
-# sandbox/main.py — Часть 2 из 2
+
     def run_settings(self) -> None:
         """Слот хоста: Вызов окна настроек пакета с последующим контролем ОЗУ."""
         print("\n🔧 [Хост]: Запрос на открытие окна настроек выравнивания осей...")
         open_settings_window(project_root=str(SANDBOX_DIR), parent_window=self)
         self.check_memory_leaks(total_input_points=0)
 
+    def _detect_and_extract(
+        self, df: pd.DataFrame
+    ) -> Optional[Tuple[str, np.ndarray, np.ndarray, np.ndarray, Optional[np.ndarray]]]:
+        """Ищет колонки SNQ_x/y/z + CU_rpm (acc) или FLC_x/y/z (mag) по совпадению букв без регистра."""
+        norm_map: Dict[str, str] = {}
+        for col in df.columns:
+            norm_map[_normalize_letters(col)] = col
+
+        f_col = norm_map.get("curpm") or norm_map.get("curmp")
+        has_acc = all(k in norm_map for k in ("snqx", "snqy", "snqz")) and (f_col is not None)
+        has_mag = all(k in norm_map for k in ("flcx", "flcy", "flcz"))
+
+        if not has_acc and not has_mag:
+            QMessageBox.critical(
+                self,
+                "Ошибка структуры файла",
+                "В файле не найдены ни колонки акселерометра (SNQ_x, SNQ_y, SNQ_z, CU_rpm / CURMP), "
+                "ни колонки магнетометра (FLC_x, FLC_y, FLC_z).\n\n"
+                f"Доступные столбцы: {list(df.columns)}",
+            )
+            return None
+
+        mode = "acc" if has_acc else "mag"
+        if has_acc and has_mag:
+            msg_box = QMessageBox(self)
+            msg_box.setWindowTitle("Выбор датчика")
+            msg_box.setText("В файле найдены данные и акселерометра (SNQ), и магнетометра (FLC).\nКакой датчик выравнивать?")
+            btn_acc = msg_box.addButton("Акселерометр (4 массива)", QMessageBox.ButtonRole.AcceptRole)
+            btn_mag = msg_box.addButton("Магнетометр (3 массива)", QMessageBox.ButtonRole.ActionRole)
+            btn_cancel = msg_box.addButton("Отмена", QMessageBox.ButtonRole.RejectRole)
+            msg_box.exec()
+            if msg_box.clickedButton() == btn_cancel:
+                return None
+            mode = "acc" if msg_box.clickedButton() == btn_acc else "mag"
+
+        if mode == "acc":
+            x = df[norm_map["snqx"]].to_numpy(dtype=float)
+            y = df[norm_map["snqy"]].to_numpy(dtype=float)
+            z = df[norm_map["snqz"]].to_numpy(dtype=float)
+            f = df[f_col].to_numpy(dtype=float)
+            return "acc", x, y, z, f
+
+        x = df[norm_map["flcx"]].to_numpy(dtype=float)
+        y = df[norm_map["flcy"]].to_numpy(dtype=float)
+        z = df[norm_map["flcz"]].to_numpy(dtype=float)
+        return "mag", x, y, z, None
+
     def handle_file_selection(self) -> None:
         initial_dir = self.load_initial_dir()
 
         file_path, _ = QFileDialog.getOpenFileName(
-            self, "Хост: Открыть файл телеметрии", initial_dir, "CSV Files (*.csv)"
+            self, "Хост: Открыть файл телеметрии", initial_dir, "CSV Files (*.csv);;All Files (*.*)"
         )
         if not file_path:
             return
@@ -148,43 +199,30 @@ class MockHostWindow(QMainWindow):
             self.le_current_path.setSelection(0, len(abs_csv_path))
             self.le_current_path.setFocus()
 
-            df = pd.read_csv(file_path)
-            acc_cols = ["SNQ_x", "SNQ_y", "SNQ_z"]
-
-            if TARGET_GYRO_AXIS not in df.columns:
-                QMessageBox.critical(
-                    self,
-                    "Ошибка разбора",
-                    f"В CSV файле отсутствует точный столбец '{TARGET_GYRO_AXIS}'!\n"
-                    f"Доступные столбцы: {list(df.columns)}",
-                )
-                return
-
-            if not all(col in df.columns for col in acc_cols):
-                QMessageBox.critical(
-                    self,
-                    "Ошибка структуры",
-                    f"Файл должен содержать столбцы акселерометра: {acc_cols}",
-                )
-                return
-
-            input_data_dict = {
-                "acc_x": df["SNQ_x"].to_numpy(),
-                "acc_y": df["SNQ_y"].to_numpy(),
-                "acc_z": df["SNQ_z"].to_numpy(),
-                "gyro_axis": df[TARGET_GYRO_AXIS].to_numpy(),
-            }
-            total_input_points = len(df["SNQ_x"])
+            df = pd.read_csv(file_path, sep=None, engine="python")
+            extracted = self._detect_and_extract(df)
             del df
+            if extracted is None:
+                return
 
-            print(f"[Хост] Запуск интерактивного выравнивания осей для файла: {os.path.basename(file_path)}")
-            start_interactive_calibration(
-                input_data_dict,
-                project_root=str(SANDBOX_DIR),
-                parent_window=self,
-            )
+            mode, x, y, z, f = extracted
+            total_input_points = len(x)
 
-            del input_data_dict
+            print(f"[Хост] Запуск интерактивного выравнивания ({mode.upper()}) для файла: {os.path.basename(file_path)}")
+            if mode == "acc":
+                start_interactive_calibration(
+                    x, y, z, f,
+                    project_root=str(SANDBOX_DIR),
+                    parent_window=self,
+                )
+            else:
+                start_interactive_calibration(
+                    x, y, z,
+                    project_root=str(SANDBOX_DIR),
+                    parent_window=self,
+                )
+
+            del x, y, z, f, extracted
             self.check_memory_leaks(total_input_points)
 
         except Exception as e:
