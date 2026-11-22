@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=61.0.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "axis_align"
+version = "1.0.0"
+description = "Interactive SNQ Axis Alignment Module for PyQt6 Host Applications"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [
+    { name = "Lisun" }
+]
+dependencies = [
+    "PyQt6>=6.4.0",
+    "pyqtgraph>=0.13.0",
+    "numpy>=1.20.0",
+    "scipy>=1.7.0",
+]
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["axis_align*"]
+
+[tool.setuptools.package-data]
+"axis_align" = ["resources/*"]

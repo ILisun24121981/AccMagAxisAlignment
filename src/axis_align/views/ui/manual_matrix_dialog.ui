@@ -1,0 +1,256 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>ManualMatrixDialog</class>
+ <widget class="QDialog" name="ManualMatrixDialog">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>450</width>
+    <height>320</height>
+   </rect>
+  </property>
+  <property name="windowTitle">
+   <string>Enter Coefficients</string>
+  </property>
+  <layout class="QVBoxLayout" name="verticalLayout">
+   <property name="spacing">
+    <number>10</number>
+   </property>
+   <property name="leftMargin">
+    <number>20</number>
+   </property>
+   <property name="topMargin">
+    <number>20</number>
+   </property>
+   <property name="rightMargin">
+    <number>20</number>
+   </property>
+   <property name="bottomMargin">
+    <number>20</number>
+   </property>
+   <item>
+    <widget class="QLabel" name="lbl_header">
+     <property name="styleSheet">
+      <string notr="true">font-weight: bold; margin-bottom: 6px;</string>
+     </property>
+     <property name="text">
+      <string>Enter the applied transformation matrix and axis offset vector:</string>
+     </property>
+     <property name="wordWrap">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLabel" name="lbl_matrix">
+     <property name="text">
+      <string>Transformation matrix (3x3):</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <layout class="QGridLayout" name="matrix_grid">
+     <item row="0" column="0">
+      <widget class="QLineEdit" name="m_0_0">
+       <property name="styleSheet">
+        <string notr="true">background-color: #2c2c2c; color: white; padding: 4px;</string>
+       </property>
+       <property name="placeholderText">
+        <string>M</string>
+       </property>
+      </widget>
+     </item>
+     <item row="0" column="1">
+      <widget class="QLineEdit" name="m_0_1">
+       <property name="styleSheet">
+        <string notr="true">background-color: #2c2c2c; color: white; padding: 4px;</string>
+       </property>
+       <property name="placeholderText">
+        <string>M</string>
+       </property>
+      </widget>
+     </item>
+     <item row="0" column="2">
+      <widget class="QLineEdit" name="m_0_2">
+       <property name="styleSheet">
+        <string notr="true">background-color: #2c2c2c; color: white; padding: 4px;</string>
+       </property>
+       <property name="placeholderText">
+        <string>M</string>
+       </property>
+      </widget>
+     </item>
+     <item row="1" column="0">
+      <widget class="QLineEdit" name="m_1_0">
+       <property name="styleSheet">
+        <string notr="true">background-color: #2c2c2c; color: white; padding: 4px;</string>
+       </property>
+       <property name="placeholderText">
+        <string>M</string>
+       </property>
+      </widget>
+     </item>
+     <item row="1" column="1">
+      <widget class="QLineEdit" name="m_1_1">
+       <property name="styleSheet">
+        <string notr="true">background-color: #2c2c2c; color: white; padding: 4px;</string>
+       </property>
+       <property name="placeholderText">
+        <string>M</string>
+       </property>
+      </widget>
+     </item>
+     <item row="1" column="2">
+      <widget class="QLineEdit" name="m_1_2">
+       <property name="styleSheet">
+        <string notr="true">background-color: #2c2c2c; color: white; padding: 4px;</string>
+       </property>
+       <property name="placeholderText">
+        <string>M</string>
+       </property>
+      </widget>
+     </item>
+     <item row="2" column="0">
+      <widget class="QLineEdit" name="m_2_0">
+       <property name="styleSheet">
+        <string notr="true">background-color: #2c2c2c; color: white; padding: 4px;</string>
+       </property>
+       <property name="placeholderText">
+        <string>M</string>
+       </property>
+      </widget>
+     </item>
+     <item row="2" column="1">
+      <widget class="QLineEdit" name="m_2_1">
+       <property name="styleSheet">
+        <string notr="true">background-color: #2c2c2c; color: white; padding: 4px;</string>
+       </property>
+       <property name="placeholderText">
+        <string>M</string>
+       </property>
+      </widget>
+     </item>
+     <item row="2" column="2">
+      <widget class="QLineEdit" name="m_2_2">
+       <property name="styleSheet">
+        <string notr="true">background-color: #2c2c2c; color: white; padding: 4px;</string>
+       </property>
+       <property name="placeholderText">
+        <string>M</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QLabel" name="lbl_offset">
+     <property name="text">
+      <string>Axis offset vector (Offset X, Y, Z):</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="offset_layout">
+     <item>
+      <widget class="QLabel" name="lbl_ox">
+       <property name="text">
+        <string>X:</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QLineEdit" name="le_ox">
+       <property name="styleSheet">
+        <string notr="true">background-color: #2c2c2c; color: white; padding: 4px;</string>
+       </property>
+       <property name="placeholderText">
+        <string>0.0</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QLabel" name="lbl_oy">
+       <property name="text">
+        <string>Y:</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QLineEdit" name="le_oy">
+       <property name="styleSheet">
+        <string notr="true">background-color: #2c2c2c; color: white; padding: 4px;</string>
+       </property>
+       <property name="placeholderText">
+        <string>0.0</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QLabel" name="lbl_oz">
+       <property name="text">
+        <string>Z:</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QLineEdit" name="le_oz">
+       <property name="styleSheet">
+        <string notr="true">background-color: #2c2c2c; color: white; padding: 4px;</string>
+       </property>
+       <property name="placeholderText">
+        <string>0.0</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <spacer name="verticalSpacer">
+     <property name="orientation">
+      <enum>Qt::Vertical</enum>
+     </property>
+     <property name="sizeHint" stdset="0">
+      <size>
+       <width>20</width>
+       <height>15</height>
+      </size>
+     </property>
+    </spacer>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="bottom_layout">
+     <item>
+      <spacer name="horizontalSpacer">
+       <property name="orientation">
+        <enum>Qt::Horizontal</enum>
+       </property>
+       <property name="sizeHint" stdset="0">
+        <size>
+         <width>40</width>
+         <height>20</height>
+        </size>
+       </property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="QPushButton" name="btn_cancel">
+       <property name="text">
+        <string>Cancel</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="btn_ok">
+       <property name="text">
+        <string>Ok</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>
