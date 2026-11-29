@@ -100,6 +100,7 @@ class AlignmentPlotView(QDialog, Ui_AlignmentPlotView):
         self.on_back_callback = None
 
         self.selected_range = (0, 0)
+        self._fixed_gyro_limits: Optional[tuple[float, float]] = None
         self.user_decision = "reject"
 
         self.p_gyro = None
@@ -147,6 +148,7 @@ class AlignmentPlotView(QDialog, Ui_AlignmentPlotView):
                 "time_yz_before": "До коррекции: Оси Y, Z vs Время",
                 "time_yz_after": "После коррекции: Оси Y_corr, Z_corr vs Время",
                 "range_lbl": "Выбранный интервал",
+                "limits_lbl": "Границы покоя",
                 "dev_lbl": "Номер прибора:",
                 "file_lbl": "Файл калибровки:",
             },
@@ -174,6 +176,7 @@ class AlignmentPlotView(QDialog, Ui_AlignmentPlotView):
                 "time_yz_before": "Before Correction: Axes Y, Z vs Time",
                 "time_yz_after": "After Correction: Axes Y_corr, Z_corr vs Time",
                 "range_lbl": "Selected interval",
+                "limits_lbl": "Static limits",
                 "dev_lbl": "Device Number:",
                 "file_lbl": "Calibration File:",
             },
@@ -206,9 +209,25 @@ class AlignmentPlotView(QDialog, Ui_AlignmentPlotView):
             self.btn_unapply.deleteLater()
             self.btn_unapply = None
 
+    def set_gyro_limits_text(self, g_min: Optional[float], g_max: Optional[float]) -> None:
+        """Обновляет текст карточки: интервал + строка границ покоя."""
+        self._fixed_gyro_limits = (g_min, g_max) if (g_min is not None and g_max is not None) else None
+        self._refresh_range_card_text()
+
+    def _refresh_range_card_text(self) -> None:
+        if not hasattr(self, "lbl_range") or not self.lbl_range:
+            return
+        start, end = self.selected_range
+        lines = [f"{self.lp['range_lbl']}:", f"{{{start}:{end}}}"]
+        if self._fixed_gyro_limits is not None:
+            g_min, g_max = self._fixed_gyro_limits
+            lines.append(f"{self.lp['limits_lbl']}: [{g_min:.4f} : {g_max:.4f}]")
+        self.lbl_range.setText("\n".join(lines))
+
     def set_filter_stage_ui(self) -> None:
         """Этап 1 (только для акселерометра): Фильтрация вращения."""
         self._clear_btn_box()
+        self._fixed_gyro_limits = None
 
         self.lbl_stage.setText(self.lp["stage_filter"])
         self.lbl_status.setText(self.lp["status_filter"])
@@ -233,7 +252,8 @@ class AlignmentPlotView(QDialog, Ui_AlignmentPlotView):
         card_layout.setContentsMargins(10, 8, 10, 8)
 
         self.lbl_range = QLabel(f"{self.lp['range_lbl']}:\n--")
-        self.lbl_range.setFixedHeight(36)
+        self.lbl_range.setMinimumHeight(36)
+        self.lbl_range.setWordWrap(True)
         self.lbl_range.setStyleSheet("color: #4ec9b0; font-size: 11px; font-weight: normal;")
         self.lbl_range.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
         card_layout.addWidget(self.lbl_range)
@@ -531,10 +551,18 @@ class AlignmentPlotView(QDialog, Ui_AlignmentPlotView):
 
     def append_log(self, text: str) -> None:
         self.log_output.append(f"ℹ️ {text}")
+        sb = self.log_output.verticalScrollBar()
+        if sb:
+            sb.setValue(sb.maximum())
+        self.log_output.repaint()
         QApplication.processEvents()
 
     def append_error(self, text: str) -> None:
         self.log_output.append(f'<span style="color:#ff4d4d; font-weight:bold;">⚠️ {text}</span>')
+        sb = self.log_output.verticalScrollBar()
+        if sb:
+            sb.setValue(sb.maximum())
+        self.log_output.repaint()
         QApplication.processEvents()
 
     def show_finish1_btn(self, visible: bool = True) -> None:
@@ -565,9 +593,7 @@ class AlignmentPlotView(QDialog, Ui_AlignmentPlotView):
             new_range = (int(max(0, min_x)), int(max_x))
             if new_range != self.selected_range:
                 self.selected_range = new_range
-                if hasattr(self, "lbl_range") and self.lbl_range:
-                    start, end = self.selected_range
-                    self.lbl_range.setText(f"{self.lp['range_lbl']}:\n{{{start}:{end}}}")
+                self._refresh_range_card_text()
 
     def _center_window(self) -> None:
         app = QApplication.instance()

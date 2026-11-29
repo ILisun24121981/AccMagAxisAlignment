@@ -153,7 +153,6 @@ class CalibrationController:
 
         res = self.view.exec()
         return bool(res)
-
 # src/axis_align/controllers/calibration_controller.py — Часть 2 из 3
     def _log_loaded_points(self) -> None:
         if not self.view:
@@ -242,6 +241,7 @@ class CalibrationController:
         start_idx, end_idx = self.view.selected_range
         try:
             g_min, g_max = self.aligner.estimate_gyro_noise(start_idx, end_idx)
+            self.view.set_gyro_limits_text(g_min, g_max)
             msg = (
                 f"Шум зафиксирован. Границы покоя: [{g_min:.4f} : {g_max:.4f}]"
                 if self.settings_manager.current_lang == "Russian"
@@ -272,7 +272,6 @@ class CalibrationController:
             self._enter_align_stage()
         except Exception as e:
             self.view.append_error(f"Error: {e}")
-
 # src/axis_align/controllers/calibration_controller.py — Часть 3 из 3
     def handle_load_calibration_matrix(self) -> None:
         """Слот-коллбек: Интерактивный выбор и валидация файла калибровочной сессии прибора."""
