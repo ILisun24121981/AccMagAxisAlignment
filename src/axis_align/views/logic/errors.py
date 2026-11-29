@@ -53,7 +53,7 @@ class SelectFileDialog(QDialog, Ui_SelectFileDialog):
                     f"выбрать существующий файл сессии калибровки прибора, в котором уже "
                     f"выполнена базовая калибровка {sensor_ru}."
                 ),
-                "btn_select": "Выбрать существующий файл",
+                "btn_select": "Выбрать файл",
             },
             "English": {
                 "title": "Calibration Session Selection",
@@ -62,7 +62,7 @@ class SelectFileDialog(QDialog, Ui_SelectFileDialog):
                     f"existing device calibration session file that already contains a completed "
                     f"base {sensor_en} calibration."
                 ),
-                "btn_select": "Select Existing File",
+                "btn_select": "Select File",
             },
         }
         lp = self.loc.get(lang, self.loc["English"])
@@ -182,7 +182,16 @@ class StartDialog(QDialog, Ui_StartDialog):
         self.lbl_msg.setText(msg_html)
 
         self.btn_close.setText(confirm_text)
-        self.btn_close.setStyleSheet("background-color: #D32F2F; color: white; font-weight: bold; height: 30px;")
+        if self._mode == "overwrite":
+            self.btn_close.setStyleSheet(
+                "QPushButton { background-color: #D32F2F; color: white; font-weight: bold; border-radius: 6px; height: 32px; }"
+                "QPushButton:hover { background-color: #B71C1C; }"
+            )
+        else:
+            self.btn_close.setStyleSheet(
+                "QPushButton { background-color: #198754; color: white; font-weight: bold; border-radius: 6px; height: 32px; }"
+                "QPushButton:hover { background-color: #157347; }"
+            )
 
         self.btn_change.setText(self.lp["btn_change"])
         self.btn_change.setStyleSheet("font-weight: bold; height: 30px; padding: 0 12px;")

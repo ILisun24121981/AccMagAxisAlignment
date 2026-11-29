@@ -52,12 +52,13 @@ class CalibrationController:
         active_win = self._parent_window or QApplication.activeWindow()
         self.workflow_controller.show_settings_dialog(parent=active_win)
 
-    def _apply_session_payload(self, target_path: Path, session_data: Dict[str, Any]) -> None:
-        """Извлекает матрицу и смещения из JSON-сессии и применяет их к буферу."""
+    def _load_session_coefficients(self, target_path: Path, session_data: Dict[str, Any]) -> None:
+        """Извлекает матрицу, смещения и норму из JSON-сессии, сохраняет в модель и выводит в лог."""
         is_ru = self.settings_manager.current_lang == "Russian"
         section_key = self._sensor_type
 
-        result_block = session_data.get(section_key, {}).get("calibration", {}).get("Result", {})
+        calib_block = session_data.get(section_key, {}).get("calibration", {})
+        result_block = calib_block.get("Result", {})
         matrix = result_block.get("matrix")
         offsets = result_block.get("offsets")
 
@@ -66,8 +67,17 @@ class CalibrationController:
                 f"В секции '{section_key}->calibration->Result' отсутствуют поля 'matrix' или 'offsets'."
             )
 
+        norm_val = calib_block.get("norm_value_at_calibration")
+        norm_suffix_ru = ""
+        norm_suffix_en = ""
+        if norm_val is not None:
+            unit_ru = "мкТл" if section_key == "mag" else "мГ"
+            unit_en = "uT" if section_key == "mag" else "mG"
+            norm_label = "H_norm" if section_key == "mag" else "G_norm"
+            norm_suffix_ru = f" ({norm_label} = {float(norm_val):.3f} {unit_ru})"
+            norm_suffix_en = f" ({norm_label} = {float(norm_val):.3f} {unit_en})"
+
         self.aligner.sync_snq_coefficients(matrix, offsets)
-        self.aligner.transform_buffer_with_snq()
         if self.view:
             mat_arr = np.asarray(matrix, dtype=float)
             off_arr = np.asarray(offsets, dtype=float)
@@ -75,13 +85,13 @@ class CalibrationController:
 
             if is_ru:
                 msg = (
-                    f"Файл сессии привязан ({target_path.name}). Коэффициенты базовой калибровки загружены.\n"
+                    f"Файл сессии привязан ({target_path.name}). Коэффициенты базовой калибровки загружены{norm_suffix_ru}.\n"
                     f"  • Матрица калибровки (calibration_matrix):\n{self._format_matrix_lines(mat_arr)}\n"
                     f"  • Вектор смещений (calibration_offset): {off_str}"
                 )
             else:
                 msg = (
-                    f"Session file linked ({target_path.name}). Baseline calibration coefficients loaded.\n"
+                    f"Session file linked ({target_path.name}). Baseline calibration coefficients loaded{norm_suffix_en}.\n"
                     f"  • Calibration matrix (calibration_matrix):\n{self._format_matrix_lines(mat_arr)}\n"
                     f"  • Offset vector (calibration_offset): {off_str}"
                 )
@@ -89,7 +99,6 @@ class CalibrationController:
             self.view.append_log(msg)
             dev_num = session_data.get("fileInfo", {}).get("device_number", "unknown")
             self.view.display_session_header(device_number=dev_num, file_path=target_path)
-
 
     def run_full_cycle(
         self,
@@ -131,21 +140,20 @@ class CalibrationController:
 
         if self._sensor_type == "acc":
             self._enter_filter_stage()
-            if self._preloaded_session_path and self._preloaded_session_data:
-                dev_num = self._preloaded_session_data.get("fileInfo", {}).get("device_number", "unknown")
-                self.view.display_session_header(device_number=dev_num, file_path=self._preloaded_session_path)
         else:
             self.aligner.restore_raw_buffers()
             self._log_loaded_points()
             if self._preloaded_session_path and self._preloaded_session_data:
                 try:
-                    self._apply_session_payload(self._preloaded_session_path, self._preloaded_session_data)
+                    self._load_session_coefficients(self._preloaded_session_path, self._preloaded_session_data)
+                    self.aligner.transform_buffer_with_snq()
                 except Exception as e:
                     self.view.append_error(f"Ошибка разбора структуры файла: {e}")
             self._enter_align_stage()
 
         res = self.view.exec()
         return bool(res)
+
 # src/axis_align/controllers/calibration_controller.py — Часть 2 из 3
     def _log_loaded_points(self) -> None:
         if not self.view:
@@ -164,6 +172,11 @@ class CalibrationController:
         self.aligner.restore_raw_buffers()
         self._log_loaded_points()
         self.view.set_filter_stage_ui()
+        if self._preloaded_session_path and self._preloaded_session_data:
+            try:
+                self._load_session_coefficients(self._preloaded_session_path, self._preloaded_session_data)
+            except Exception as e:
+                self.view.append_error(f"Ошибка разбора структуры файла: {e}")
         self.view.display_gyro_plot(self.aligner.filter_axis_data)
 
     def _enter_align_stage(self) -> None:
@@ -253,10 +266,13 @@ class CalibrationController:
             self.view.append_log(msg)
 
             if self._preloaded_session_path and self._preloaded_session_data:
-                self._apply_session_payload(self._preloaded_session_path, self._preloaded_session_data)
+                if self.aligner.snq_matrix is None or self.aligner.snq_offset is None:
+                    self._load_session_coefficients(self._preloaded_session_path, self._preloaded_session_data)
+                self.aligner.transform_buffer_with_snq()
             self._enter_align_stage()
         except Exception as e:
             self.view.append_error(f"Error: {e}")
+
 # src/axis_align/controllers/calibration_controller.py — Часть 3 из 3
     def handle_load_calibration_matrix(self) -> None:
         """Слот-коллбек: Интерактивный выбор и валидация файла калибровочной сессии прибора."""
@@ -282,17 +298,13 @@ class CalibrationController:
 
             self._preloaded_session_path = target_path
             self._preloaded_session_data = session_data
-            dev_num = session_data.get("fileInfo", {}).get("device_number", "unknown")
-            self.view.display_session_header(device_number=dev_num, file_path=target_path)
+            self._load_session_coefficients(target_path, session_data)
 
-            if self._ui_step == "filter":
-                self.view.append_log(
-                    f"Файл сессии обновлен ({target_path.name})."
-                    if is_ru
-                    else f"Session file updated ({target_path.name})."
-                )
-            else:
-                self._apply_session_payload(target_path, session_data)
+            if self._ui_step != "filter":
+                if self.aligner.pre_snq_data is not None:
+                    self.aligner.sensor_data = self.aligner.pre_snq_data.copy()
+                    self.aligner.pre_snq_data = None
+                self.aligner.transform_buffer_with_snq()
                 self._enter_align_stage()
 
         except Exception as e:
