@@ -1,120 +1,102 @@
 # src/axis_align/models/managers/calibration_session_manager.py — Часть 1 из 1
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Any, Optional
+from typing import Optional, Dict, Any, Tuple
+from PyQt6.QtWidgets import QWidget
 
 from axis_align.models.managers.settings_manager import SettingsManager
 from axis_align.models.managers.calibration_file_manager import CalibrationFileManager
 
 
 class CalibrationSessionManager:
-    """Управляет жизненным циклом сессии выравнивания осей и проверкой зависимостей (acc / mag)."""
+    """Менеджер валидации и сохранения результатов выравнивания осей в JSON-сессию (acc / mag)."""
 
     def __init__(
         self,
-        settings: SettingsManager,
+        settings_manager: SettingsManager,
         file_manager: CalibrationFileManager,
         sensor_type: str = "acc",
     ):
-        self.settings = settings
-        self.io = file_manager
+        self.settings_manager = settings_manager
+        self.file_manager = file_manager
         self.sensor_type = sensor_type if sensor_type in ("acc", "mag") else "acc"
+        self.active_session_path: Optional[Path] = None
 
     def set_sensor_type(self, sensor_type: str) -> None:
         self.sensor_type = sensor_type if sensor_type in ("acc", "mag") else "acc"
 
-    @staticmethod
-    def _now_ts() -> str:
-        return datetime.now().strftime("%Y_%m_%d_%H_%M")
-
-    def count_completed_states(self, data: Any, is_root: bool = True) -> int:
-        """Рекурсивно вычисляет количество завершенных калибровочных модулей по всему прибору."""
-        count = 0
-        if isinstance(data, dict):
-            for k, v in data.items():
-                if k == "state" and v == "Completed" and not is_root:
-                    count += 1
-                else:
-                    count += self.count_completed_states(v, is_root=False)
-        elif isinstance(data, list):
-            for item in data:
-                count += self.count_completed_states(item, is_root=False)
-        return count
-
-    def validate_session_file(self, path: Path, parent=None) -> tuple[str, Optional[Dict[str, Any]]]:
-        """Проверяет файл сессии на наличие базовой калибровки (acc или mag) и статус axesAlignment."""
-        current_path = Path(path).resolve()
-        file_data = self.io.read_json(current_path, parent)
-        if not file_data:
+    def validate_session_file(
+        self, file_path: Path, parent: Optional[QWidget] = None
+    ) -> Tuple[str, Optional[Dict[str, Any]]]:
+        """
+        Проверяет структуру JSON-файла сессии:
+          - 'invalid': файл не читается или отсутствует секция прибора.
+          - 'blocked': отсутствует завершенная базовая калибровка (acc.calibration / mag.calibration).
+          - 'overwrite_needed': базовые данные есть, но axesAlignment уже выполнен ранее.
+          - 'ready': файл готов к выравниванию осей.
+        """
+        data = self.file_manager.load_json(file_path, parent=parent)
+        if not isinstance(data, dict):
             return "invalid", None
 
-        sensor_section = file_data.get(self.sensor_type, {})
-        calibration_section = (
-            sensor_section.get("calibration", {}) if isinstance(sensor_section, dict) else {}
-        )
-        calib_state = (
-            calibration_section.get("state", "Uncompleted")
-            if isinstance(calibration_section, dict)
-            else "Uncompleted"
-        )
+        sensor_sec = data.get(self.sensor_type)
+        if not isinstance(sensor_sec, dict):
+            return "blocked", data
 
-        if calib_state != "Completed":
-            return "blocked", file_data
+        base_calib = sensor_sec.get("calibration")
+        if not isinstance(base_calib, dict) or base_calib.get("state") != "Completed":
+            return "blocked", data
 
-        align_section = sensor_section.get("axesAlignment", {}) if isinstance(sensor_section, dict) else {}
-        align_state = (
-            align_section.get("state", "Uncompleted") if isinstance(align_section, dict) else "Uncompleted"
-        )
+        result_block = base_calib.get("Result")
+        if not isinstance(result_block, dict) or "matrix" not in result_block or "offsets" not in result_block:
+            return "blocked", data
 
-        if align_state == "Completed":
-            return "overwrite_needed", file_data
+        axes_align = sensor_sec.get("axesAlignment")
+        if isinstance(axes_align, dict) and axes_align.get("state") == "Completed":
+            return "overwrite_needed", data
 
-        return "ok", file_data
+        return "ready", data
 
-    def bind_session_file(self, path: Path, parent=None) -> None:
-        current_path = Path(path).resolve()
-        self.settings.calibration_file_path = current_path
-        self.settings.save_setting("Last Calibration File Path", current_path, parent=parent)
-
-    def update_session_file(self, data: Dict[str, Any], parent=None) -> Optional[Path]:
-        """Обновляет change_TimeStamp в fileInfo без изменения имени файла (по стандарту SessionFileFlow)."""
-        current_path = self.settings.calibration_file_path
-        if not current_path:
-            return None
-
-        if "fileInfo" in data:
-            data["fileInfo"]["change_TimeStamp"] = self._now_ts()
-
-        if self.io.safe_write_json(current_path, data, parent):
-            return current_path
-        return None
+    def bind_session_file(self, file_path: Path, parent: Optional[QWidget] = None) -> None:
+        """Привязывает файл сессии и сохраняет путь в AppSettings.json."""
+        resolved = Path(file_path).resolve()
+        self.active_session_path = resolved
+        self.settings_manager.calibration_file_path = resolved
+        self.settings_manager.save_setting("Last Calibration File Path", str(resolved), parent=parent)
 
     def save_final_alignment(
-        self, matrix: list, offsets: list, rotation_matrix: list, parent=None
+        self,
+        matrix: list,
+        offsets: list,
+        rotation_matrix: list,
+        angles_deg: Optional[Dict[str, float]] = None,
+        parent: Optional[QWidget] = None,
     ) -> Optional[Path]:
-        """Записывает секцию <sensor_type>.axesAlignment и проверяет завершение всех калибровок прибора."""
-        current_path = self.settings.calibration_file_path
-        file_data = self.io.read_json(current_path, parent)
-        if not file_data:
+        """Записывает матрицу выравнивания, смещения и углы поворота в JSON-файл сессии."""
+        if self.active_session_path is None or not self.active_session_path.is_file():
             return None
 
-        file_data.setdefault(self.sensor_type, {})
-        file_data[self.sensor_type]["axesAlignment"] = {
-            "state": "Completed",
-            "timestamp": datetime.now().isoformat(),
-            "offsets": offsets,
+        data = self.file_manager.load_json(self.active_session_path, parent=parent)
+        if not isinstance(data, dict):
+            return None
+
+        sensor_sec = data.setdefault(self.sensor_type, {})
+        result_payload: Dict[str, Any] = {
             "matrix": matrix,
+            "offsets": offsets,
             "rotation_matrix": rotation_matrix,
         }
+        if isinstance(angles_deg, dict):
+            result_payload["angle_deg"] = round(float(angles_deg.get("total_deg", 0.0)), 6)
+            result_payload["angle_y_deg"] = round(float(angles_deg.get("angle_y_deg", 0.0)), 6)
+            result_payload["angle_z_deg"] = round(float(angles_deg.get("angle_z_deg", 0.0)), 6)
 
-        file_info = file_data.setdefault("fileInfo", {})
-        raw_limit = file_info.get("required_Calibrations_Number", "5")
-        try:
-            target_limit = int(raw_limit)
-        except (ValueError, TypeError):
-            target_limit = 5
+        sensor_sec["axesAlignment"] = {
+            "state": "Completed",
+            "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "Result": result_payload,
+        }
 
-        if self.count_completed_states(file_data, is_root=True) >= target_limit:
-            file_info["state"] = "Completed"
-
-        return self.update_session_file(file_data, parent)
+        if self.file_manager.save_json(self.active_session_path, data, parent=parent):
+            return self.active_session_path
+        return None

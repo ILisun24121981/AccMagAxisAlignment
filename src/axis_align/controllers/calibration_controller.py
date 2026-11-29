@@ -69,13 +69,27 @@ class CalibrationController:
         self.aligner.sync_snq_coefficients(matrix, offsets)
         self.aligner.transform_buffer_with_snq()
         if self.view:
-            self.view.append_log(
-                f"Файл сессии привязан ({target_path.name}). Коэффициенты базовой калибровки загружены."
-                if is_ru
-                else f"Session file linked ({target_path.name}). Baseline calibration coefficients loaded."
-            )
+            mat_arr = np.asarray(matrix, dtype=float)
+            off_arr = np.asarray(offsets, dtype=float)
+            off_str = "[" + ", ".join(f"{val:.4f}" for val in off_arr) + "]"
+
+            if is_ru:
+                msg = (
+                    f"Файл сессии привязан ({target_path.name}). Коэффициенты базовой калибровки загружены.\n"
+                    f"  • Матрица калибровки (calibration_matrix):\n{self._format_matrix_lines(mat_arr)}\n"
+                    f"  • Вектор смещений (calibration_offset): {off_str}"
+                )
+            else:
+                msg = (
+                    f"Session file linked ({target_path.name}). Baseline calibration coefficients loaded.\n"
+                    f"  • Calibration matrix (calibration_matrix):\n{self._format_matrix_lines(mat_arr)}\n"
+                    f"  • Offset vector (calibration_offset): {off_str}"
+                )
+
+            self.view.append_log(msg)
             dev_num = session_data.get("fileInfo", {}).get("device_number", "unknown")
             self.view.display_session_header(device_number=dev_num, file_path=target_path)
+
 
     def run_full_cycle(
         self,
@@ -308,6 +322,7 @@ class CalibrationController:
             )
 
             m = self._last_alignment_results["metrics"]
+            angles = self._last_alignment_results["angles_deg"]
             x_span_before = m["x_max_before"] - m["x_min_before"]
             x_span_after = m["x_max_after"] - m["x_min_after"]
             yz_span_before = m["macro_max_before"] - m["macro_min_before"]
@@ -321,6 +336,8 @@ class CalibrationController:
 
             log_metrics = (
                 f"Выравнивание осей завершено.\n"
+                f"  • Угол поворота: {angles['total_deg']:.3f}° "
+                f"(по оси Y: {angles['angle_y_deg']:+.3f}°, по оси Z: {angles['angle_z_deg']:+.3f}°)\n"
                 f"  • Разброс X (до/после): "
                 f"[{m['x_min_before']:.2f} : {m['x_max_before']:.2f}] = [{x_span_before:.2f}] -> "
                 f"[{m['x_min_after']:.2f} : {m['x_max_after']:.2f}] = [{x_span_after:.2f}]\n"
@@ -344,7 +361,7 @@ class CalibrationController:
             self._enter_align_stage()
 
     def handle_save_results(self) -> None:
-        """Слот-коллбек: Автоматическое сохранение финальной матрицы сессии."""
+        """Слот-коллбек: Автоматическое сохранение финальной матрицы и углов поворота в сессию."""
         if not self._last_alignment_results:
             return
 
@@ -352,11 +369,13 @@ class CalibrationController:
             matrix = self._last_alignment_results["final_matrix"].tolist()
             offsets = self._last_alignment_results["final_offset"].tolist()
             rotation_matrix = self._last_alignment_results["rotation_matrix"].tolist()
+            angles_deg = self._last_alignment_results.get("angles_deg")
 
             saved_path = self.session_manager.save_final_alignment(
                 matrix=matrix,
                 offsets=offsets,
                 rotation_matrix=rotation_matrix,
+                angles_deg=angles_deg,
                 parent=self.view,
             )
             if not saved_path:
