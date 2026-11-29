@@ -1,4 +1,4 @@
-# src/axis_align/controllers/calibration_controller.py — Часть 1 из 2
+# src/axis_align/controllers/calibration_controller.py — Часть 1 из 3
 import os
 from pathlib import Path
 from typing import Dict, Any, Optional
@@ -17,7 +17,7 @@ from axis_align.views.logic.manual_matrix_dialog import ManualMatrixInputDialog
 
 
 class CalibrationController:
-    """Центральный контроллер-дирижер модуля выравнивания осей (acc: 4 этапа, mag: 3 этапа)."""
+    """Центральный контроллер-дирижер модуля выравнивания осей (acc: 3 этапа, mag: 2 этапа)."""
 
     def __init__(self, project_root: Optional[str] = None, parent_window: Optional[QWidget] = None):
         self.base_dir = Path(project_root) if project_root else Path(os.getcwd())
@@ -36,6 +36,8 @@ class CalibrationController:
         self._sensor_type: str = "acc"
         self._ui_step: str = "filter"
         self._unapply_done: bool = False
+        self._preloaded_session_path: Optional[Path] = None
+        self._preloaded_session_data: Optional[Dict[str, Any]] = None
 
     def handle_startup_session(self, force_settings: bool = False) -> bool:
         """Инициализирует окружение."""
@@ -50,6 +52,31 @@ class CalibrationController:
         active_win = self._parent_window or QApplication.activeWindow()
         self.workflow_controller.show_settings_dialog(parent=active_win)
 
+    def _apply_session_payload(self, target_path: Path, session_data: Dict[str, Any]) -> None:
+        """Извлекает матрицу и смещения из JSON-сессии и применяет их к буферу."""
+        is_ru = self.settings_manager.current_lang == "Russian"
+        section_key = self._sensor_type
+
+        result_block = session_data.get(section_key, {}).get("calibration", {}).get("Result", {})
+        matrix = result_block.get("matrix")
+        offsets = result_block.get("offsets")
+
+        if matrix is None or offsets is None:
+            raise ValueError(
+                f"В секции '{section_key}->calibration->Result' отсутствуют поля 'matrix' или 'offsets'."
+            )
+
+        self.aligner.sync_snq_coefficients(matrix, offsets)
+        self.aligner.transform_buffer_with_snq()
+        if self.view:
+            self.view.append_log(
+                f"Файл сессии привязан ({target_path.name}). Коэффициенты базовой калибровки загружены."
+                if is_ru
+                else f"Session file linked ({target_path.name}). Baseline calibration coefficients loaded."
+            )
+            dev_num = session_data.get("fileInfo", {}).get("device_number", "unknown")
+            self.view.display_session_header(device_number=dev_num, file_path=target_path)
+
     def run_full_cycle(
         self,
         x: np.ndarray,
@@ -57,7 +84,7 @@ class CalibrationController:
         z: np.ndarray,
         f: Optional[np.ndarray] = None,
     ) -> bool:
-        """Инициализирует буферы данных и запускает основной графический цикл модуля."""
+        """Инициализирует буферы данных, проверяет файл из настроек и запускает цикл модуля."""
         self._sensor_type = "acc" if f is not None else "mag"
         self.session_manager.set_sensor_type(self._sensor_type)
         self.workflow_controller.set_sensor_type(self._sensor_type)
@@ -65,8 +92,18 @@ class CalibrationController:
         self.aligner.set_data(x=x, y=y, z=z, filter_axis=f)
         self._last_alignment_results = None
         self._unapply_done = False
+        self._preloaded_session_path = None
+        self._preloaded_session_data = None
 
         active_win = self._parent_window or QApplication.activeWindow()
+
+        startup_path, startup_data = self.workflow_controller.resolve_startup_session(parent=active_win)
+        if startup_path == "closed_by_x":
+            return False
+        if isinstance(startup_path, Path) and startup_data is not None:
+            self._preloaded_session_path = startup_path
+            self._preloaded_session_data = startup_data
+
         self.view = AlignmentPlotView(sensor_type=self._sensor_type, parent=active_win)
         self.view.setup_ui(lang=self.settings_manager.current_lang, sensor_type=self._sensor_type)
 
@@ -78,16 +115,32 @@ class CalibrationController:
         self.view.on_save_callback = self.handle_save_results
         self.view.on_back_callback = self.handle_back
 
-        self.view.show()
-        QApplication.processEvents()
-
         if self._sensor_type == "acc":
             self._enter_filter_stage()
+            if self._preloaded_session_path and self._preloaded_session_data:
+                dev_num = self._preloaded_session_data.get("fileInfo", {}).get("device_number", "unknown")
+                self.view.display_session_header(device_number=dev_num, file_path=self._preloaded_session_path)
         else:
-            self._enter_prepare_stage()
+            self.aligner.restore_raw_buffers()
+            self._log_loaded_points()
+            if self._preloaded_session_path and self._preloaded_session_data:
+                try:
+                    self._apply_session_payload(self._preloaded_session_path, self._preloaded_session_data)
+                except Exception as e:
+                    self.view.append_error(f"Ошибка разбора структуры файла: {e}")
+            self._enter_align_stage()
 
         res = self.view.exec()
         return bool(res)
+# src/axis_align/controllers/calibration_controller.py — Часть 2 из 3
+    def _log_loaded_points(self) -> None:
+        if not self.view:
+            return
+        total_points = len(self.aligner.sensor_data) if self.aligner.sensor_data is not None else 0
+        is_ru = self.settings_manager.current_lang == "Russian"
+        self.view.append_log(
+            f"Загружено {total_points} точек" if is_ru else f"Loaded {total_points} points"
+        )
 
     def _enter_filter_stage(self) -> None:
         if not self.view or self.aligner.filter_axis_data is None:
@@ -95,27 +148,23 @@ class CalibrationController:
         self._ui_step = "filter"
         self._unapply_done = False
         self.aligner.restore_raw_buffers()
+        self._log_loaded_points()
         self.view.set_filter_stage_ui()
         self.view.display_gyro_plot(self.aligner.filter_axis_data)
-
-    def _enter_prepare_stage(self) -> None:
-        if not self.view or self.aligner.sensor_data is None:
-            return
-        self._ui_step = "prepare"
-        self.view._clear_session_header()
-        self.view.set_prepare_stage_ui(show_unapply=not self._unapply_done)
-        self.view.display_calibration_plots(step1_data=self.aligner.sensor_data)
 
     def _enter_align_stage(self) -> None:
         if not self.view or self.aligner.sensor_data is None:
             return
         self._ui_step = "align"
         self._last_alignment_results = None
-        self.view.set_align_stage_ui()
+        self.view.set_align_stage_ui(show_unapply=not self._unapply_done)
         self.view.display_calibration_plots(step1_data=self.aligner.sensor_data)
 
     def handle_unapply_coefficients(self) -> None:
-        """Слот-коллбек: Безопасное исключение старых калибровок из буфера."""
+        """
+        Слот-коллбек: Исключение ошибочно применённых при сборе данных калибровок.
+        Снимает старую матрицу из исходных точек и заново применяет базовую калибровку из сессии.
+        """
         if not self.view:
             return
         is_ru = self.settings_manager.current_lang == "Russian"
@@ -140,7 +189,14 @@ class CalibrationController:
         dialog = ManualMatrixInputDialog(lang=self.settings_manager.current_lang, parent=self.view)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             try:
+                if self.aligner.pre_snq_data is not None:
+                    self.aligner.sensor_data = self.aligner.pre_snq_data.copy()
+                    self.aligner.pre_snq_data = None
+
                 self.aligner.remove_erroneous_coefficients(dialog.offset_data, dialog.matrix_data)
+                if self._preloaded_session_path and self._preloaded_session_data:
+                    self.aligner.transform_buffer_with_snq()
+
                 self._unapply_done = True
                 self.view.append_log(
                     "Старые коэффициенты исключены из буфера."
@@ -152,7 +208,6 @@ class CalibrationController:
             except Exception as e:
                 self.view.append_error(str(e))
 
-# src/axis_align/controllers/calibration_controller.py — Часть 2 из 2
     def handle_gyro_fix(self) -> None:
         """Слот-коллбек: Расчет границ шума гироскопа на выделенном интервале."""
         if not self.view:
@@ -171,7 +226,7 @@ class CalibrationController:
             self.view.append_error(f"Error: {e}")
 
     def handle_finish_stage1(self) -> None:
-        """Слот-коллбек: Фильтрация динамических точек движения и переход к подготовке данных."""
+        """Слот-коллбек: Фильтрация динамических точек движения и переход к выравниванию."""
         if not self.view:
             return
         try:
@@ -182,16 +237,18 @@ class CalibrationController:
                 else f"Filtration complete. Static points remaining: {remaining_points}"
             )
             self.view.append_log(msg)
-            self._enter_prepare_stage()
+
+            if self._preloaded_session_path and self._preloaded_session_data:
+                self._apply_session_payload(self._preloaded_session_path, self._preloaded_session_data)
+            self._enter_align_stage()
         except Exception as e:
             self.view.append_error(f"Error: {e}")
-
+# src/axis_align/controllers/calibration_controller.py — Часть 3 из 3
     def handle_load_calibration_matrix(self) -> None:
         """Слот-коллбек: Интерактивный выбор и валидация файла калибровочной сессии прибора."""
         if not self.view:
             return
         is_ru = self.settings_manager.current_lang == "Russian"
-        section_key = self._sensor_type
 
         try:
             target_path, session_data = self.workflow_controller.select_and_verify_session(parent=self.view)
@@ -201,7 +258,7 @@ class CalibrationController:
                 self.view.reject()
                 return
 
-            if not target_path or not session_data:
+            if not isinstance(target_path, Path) or not session_data:
                 self.view.append_error(
                     "Выбор файла отменен: файл не соответствует технологической цепочке."
                     if is_ru
@@ -209,32 +266,34 @@ class CalibrationController:
                 )
                 return
 
-            result_block = session_data.get(section_key, {}).get("calibration", {}).get("Result", {})
-            matrix = result_block.get("matrix")
-            offsets = result_block.get("offsets")
-
-            if matrix is None or offsets is None:
-                raise ValueError(
-                    f"В секции '{section_key}->calibration->Result' отсутствуют поля 'matrix' или 'offsets'."
-                )
-
-            self.aligner.sync_snq_coefficients(matrix, offsets)
-            self.aligner.transform_buffer_with_snq()
-            self.view.append_log(
-                "Файл сессии успешно привязан. Коэффициенты базовой калибровки загружены."
-                if is_ru
-                else "Session file successfully linked. Baseline calibration coefficients loaded."
-            )
-
+            self._preloaded_session_path = target_path
+            self._preloaded_session_data = session_data
             dev_num = session_data.get("fileInfo", {}).get("device_number", "unknown")
             self.view.display_session_header(device_number=dev_num, file_path=target_path)
-            self._enter_align_stage()
+
+            if self._ui_step == "filter":
+                self.view.append_log(
+                    f"Файл сессии обновлен ({target_path.name})."
+                    if is_ru
+                    else f"Session file updated ({target_path.name})."
+                )
+            else:
+                self._apply_session_payload(target_path, session_data)
+                self._enter_align_stage()
 
         except Exception as e:
             self.view.append_error(f"Ошибка разбора структуры файла: {e}")
 
+    @staticmethod
+    def _format_matrix_lines(mat: np.ndarray) -> str:
+        """Форматирует матрицу 3x3 для читаемого вывода в лог."""
+        rows = []
+        for row in mat:
+            rows.append("    [" + ", ".join(f"{val:10.6f}" for val in row) + "]")
+        return "\n".join(rows)
+
     def handle_execute_alignment(self) -> None:
-        """Слот-коллбек: Выполнение выравнивания осей и вывод графиков 'После'."""
+        """Слот-коллбек: Выполнение выравнивания осей и вывод графиков 'После' и метрик в лог."""
         if not self.view:
             return
         try:
@@ -249,10 +308,28 @@ class CalibrationController:
             )
 
             m = self._last_alignment_results["metrics"]
+            x_span_before = m["x_max_before"] - m["x_min_before"]
+            x_span_after = m["x_max_after"] - m["x_min_after"]
+            yz_span_before = m["macro_max_before"] - m["macro_min_before"]
+            yz_span_after = m["macro_max_after"] - m["macro_min_after"]
+
+            rot_mat = np.asarray(self._last_alignment_results["rotation_matrix"])
+            fin_mat = np.asarray(self._last_alignment_results["final_matrix"])
+            fin_off = np.asarray(self._last_alignment_results["final_offset"])
+
+            off_str = "[" + ", ".join(f"{val:.4f}" for val in fin_off) + "]"
+
             log_metrics = (
                 f"Выравнивание осей завершено.\n"
-                f"  • Масштаб X (до/после): [{m['x_min_before']:.2f} : {m['x_max_before']:.2f}] -> [{m['x_min_after']:.2f} : {m['x_max_after']:.2f}]\n"
-                f"  • Разброс YZ (до/после): [{m['macro_min_before']:.2f} : {m['macro_max_before']:.2f}] -> [{m['macro_min_after']:.2f} : {m['macro_max_after']:.2f}]"
+                f"  • Разброс X (до/после): "
+                f"[{m['x_min_before']:.2f} : {m['x_max_before']:.2f}] = [{x_span_before:.2f}] -> "
+                f"[{m['x_min_after']:.2f} : {m['x_max_after']:.2f}] = [{x_span_after:.2f}]\n"
+                f"  • Разброс YZ (до/после): "
+                f"[{m['macro_min_before']:.2f} : {m['macro_max_before']:.2f}] = [{yz_span_before:.2f}] -> "
+                f"[{m['macro_min_after']:.2f} : {m['macro_max_after']:.2f}] = [{yz_span_after:.2f}]\n"
+                f"  • Матрица поворота (rotation_matrix):\n{self._format_matrix_lines(rot_mat)}\n"
+                f"  • Суммарная матрица (final_matrix):\n{self._format_matrix_lines(fin_mat)}\n"
+                f"  • Вектор смещений (final_offset): {off_str}"
             )
             self.view.append_log(log_metrics)
         except Exception as e:
@@ -260,7 +337,7 @@ class CalibrationController:
 
     def handle_back(self) -> None:
         """Слот-коллбек: Возврат на предыдущий этап согласно схеме навигации."""
-        if self._ui_step in ("prepare", "align"):
+        if self._ui_step == "align":
             if self._sensor_type == "acc":
                 self._enter_filter_stage()
         elif self._ui_step == "save":
@@ -325,4 +402,6 @@ class CalibrationController:
         self.file_manager = None
         self.session_manager = None
         self._last_alignment_results = None
+        self._preloaded_session_path = None
+        self._preloaded_session_data = None
         print("✨ [Изоляция ОЗУ] Сессия выравнивания осей успешно деаллоцирована, утечки исключены.")

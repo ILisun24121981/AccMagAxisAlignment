@@ -216,12 +216,11 @@ class MockHostWindow(QMainWindow):
                     parent_window=self,
                 )
             else:
-                start_interactive_calibration(
+                calibrate(
                     x, y, z,
                     project_root=str(SANDBOX_DIR),
                     parent_window=self,
                 )
-
             del x, y, z, f, extracted
             self.check_memory_leaks(total_input_points)
 

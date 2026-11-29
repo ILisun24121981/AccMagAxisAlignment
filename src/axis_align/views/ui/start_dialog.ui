@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <ui version="4.0">
- <class>CalibrationBlockedDialog</class>
- <widget class="QDialog" name="CalibrationBlockedDialog">
+ <class>StartDialog</class>
+ <widget class="QDialog" name="StartDialog">
   <property name="geometry">
    <rect>
     <x>0</x>
@@ -9,6 +9,9 @@
     <width>540</width>
     <height>260</height>
    </rect>
+  </property>
+  <property name="modal">
+   <bool>true</bool>
   </property>
   <property name="windowTitle">
    <string>Calibration System Warning</string>
