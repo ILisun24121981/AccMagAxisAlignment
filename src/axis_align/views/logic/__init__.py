@@ -1,5 +1,5 @@
-# src/axis_align/views/logic/__init__.py — Часть 1 из 1
-from .errors import ManagersErrors, SelectFileDialog, StartDialog
+from .errors import ManagersErrors, SelectFileDialog
+from .start_dialog import StartDialog
 from .save_success_dialog import SaveSuccessDialog
 from .settings_dialog import SettingsDialog
 from .manual_matrix_dialog import ManualMatrixInputDialog

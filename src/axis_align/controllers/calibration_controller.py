@@ -399,8 +399,9 @@ class CalibrationController:
             active_host_win = self._parent_window or QApplication.activeWindow()
             self.workflow_controller.show_save_success(filename=saved_path.name, parent=active_host_win)
 
-            self.settings_manager.save_setting("Last Calibration File Path", "", parent=active_host_win)
-            self.settings_manager.calibration_file_path = Path("")
+            # Убрано, чтобы путь сохранялся после завершения:
+            # self.settings_manager.save_setting("Last Calibration File Path", "", parent=active_host_win)
+            # self.settings_manager.calibration_file_path = Path("")
 
         except Exception as e:
             if self.view:

@@ -8,7 +8,8 @@ from axis_align.models.managers.calibration_file_manager import CalibrationFileM
 from axis_align.models.managers.calibration_session_manager import CalibrationSessionManager
 
 from axis_align.views.logic.settings_dialog import SettingsDialog
-from axis_align.views.logic.errors import SelectFileDialog, StartDialog
+from axis_align.views.logic.errors import SelectFileDialog
+from axis_align.views.logic.start_dialog import StartDialog
 from axis_align.views.logic.save_success_dialog import SaveSuccessDialog
 
 
@@ -138,9 +139,9 @@ class SessionWorkflowController:
                 dialog.exec()
 
                 if getattr(dialog, "is_closed_by_x", False):
-                    if is_startup:
-                        self.settings_manager.save_setting("Last Calibration File Path", "", parent=parent)
-                        self.settings_manager.calibration_file_path = Path("")
+                    # if is_startup:
+                        # self.settings_manager.save_setting("Last Calibration File Path", "", parent=parent)
+                        # self.settings_manager.calibration_file_path = Path("")
                     return "closed_by_x", None
 
                 if dialog.result_mode == "change" and dialog.selected_file_path:
@@ -151,9 +152,9 @@ class SessionWorkflowController:
                     self.session_manager.bind_session_file(current_path, parent=parent)
                     return current_path, file_data
 
-                if is_startup:
-                    self.settings_manager.save_setting("Last Calibration File Path", "", parent=parent)
-                    self.settings_manager.calibration_file_path = Path("")
+                # if is_startup:
+                    # self.settings_manager.save_setting("Last Calibration File Path", "", parent=parent)
+                    # self.settings_manager.calibration_file_path = Path("")
                 return None, None
 
             self.session_manager.bind_session_file(current_path, parent=parent)
